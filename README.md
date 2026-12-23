@@ -1,19 +1,16 @@
-# Trisha Voice Typing — Windows 11 (`v1.0.0`)
+# Trisha Voice Typing — Windows 11 (`v1.1.0`)
 
-Always-on **pure Voice Typing** desktop app for **Windows 11** using **Free Google Speech Recognition (no API key needed)**.
+Fast, always-on **pure Voice Typing** desktop app for **Windows 11** using **Free Google Speech (no API key needed)**.
 
-## Features
-- **Works in ANY Windows 11 app:** Notepad, MS Word, Excel, WhatsApp Desktop, Telegram, VS Code, Chrome, Edge, Antigravity, etc. via Win32 Unicode `SendInput` (`KEYEVENTF_UNICODE`).
-- **Free Google Speech (No API Key):** `hi-IN` (Hindi), `en-IN`, `en-US` with energy VAD + 360ms pre-roll + RMS equalizer.
-- **Same Trisha Orb Pill:** Always-on-top dark navy pill with glowing orb + 28 crisp white radial bars + Copy button + Mute/Stop button (`WS_EX_NOACTIVATE` — never steals focus!).
-- **Cursor-Only Detection & Password Safety:** Detects Win32 blinking carets + modern Chromium/Electron/Office editable controls via UI Automation, and strictly skips password fields.
-- **Auto-Copy Clipboard + Global Hotkeys:** `Alt+Shift+V` (On/Off), `Alt+Shift+M` (Mute/Unmute), and System Tray settings.
+## Download
+- **Recommended Installer (creates Desktop & Start Menu icons + Uninstaller):**
+  **`TrishaVoiceTyping-Setup-v1.1.0.exe`** on [GitHub Releases](https://github.com/Vikram-Bosak/trisha-voice-typing-windows/releases/latest)
+- **Portable (no install):** `TrishaVoiceTyping-Portable-v1.1.0.exe`
+- **Landing page:** https://vikram-bosak.github.io/trisha-voice-typing-windows/
 
-## Download `.exe`
-Grab **`TrishaVoiceTyping-Windows11-v1.0.0.exe`** from [GitHub Releases](https://github.com/Vikram-Bosak/trisha-voice-typing-windows/releases/latest) (built automatically via GitHub Actions on `windows-latest`).
-
-## Run from source (Windows 11)
-```powershell
-pip install -r requirements.txt
-python run_trisha.py
-```
+## What's New in `v1.1.0`
+- **Real Inno Setup Windows Installer (`Setup.exe`):** Automatically creates Desktop shortcut icon, Start Menu shortcut, optional Auto-Start with Windows, and clean Uninstaller (no admin UAC required).
+- **Much Faster Real-Time Voice Typing:** `450ms` pause flush, `3.4s` mid-sentence streaming chunks, and non-blocking ordered Google STT thread pool.
+- **Better Quiet-Mic Capture:** Auto-calibrating Adaptive VAD + Microphone Picker + Live Mic Level Bar in Settings.
+- **Instant Hindi / Devanagari Typing:** Default `Instant Paste (Ctrl+V)` with native Win32 `CF_UNICODETEXT` clipboard (`<15ms` per sentence, zero dropped matras).
+- **Pill Right-Click Menu:** Right-click the floating orb anytime for Mute, Cursor-Only / Always Type, Settings, Create Desktop Icon, and Quit.

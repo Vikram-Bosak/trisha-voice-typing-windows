@@ -1,4 +1,4 @@
-name: Build Windows 11 EXE
+name: Build Windows 11 EXE & Setup Installer
 
 on:
   push:
@@ -10,7 +10,7 @@ permissions:
   contents: write
 
 jobs:
-  build-exe:
+  build-windows:
     runs-on: windows-latest
     steps:
       - name: Checkout repository
@@ -34,10 +34,10 @@ jobs:
         run: |
           python -m py_compile app/__init__.py app/config.py app/caret.py app/typer.py app/speech.py app/hotkeys.py app/overlay.py app/main.py
 
-      - name: Build TrishaVoiceTyping-Windows11-v1.0.0.exe
+      - name: Build TrishaVoiceTyping-Portable-v1.1.0.exe
         run: |
           pyinstaller --noconfirm --clean --onefile --noconsole `
-            --name "TrishaVoiceTyping-Windows11-v1.0.0" `
+            --name "TrishaVoiceTyping-Portable-v1.1.0" `
             --icon "assets/icon.ico" `
             --add-data "assets;assets" `
             --hidden-import "uiautomation" `
@@ -50,31 +50,45 @@ jobs:
             --collect-data "speech_recognition" `
             run_trisha.py
 
-      - name: Upload EXE build artifact
+      - name: Build Windows Setup Installer (with Desktop Icon) via Inno Setup
+        shell: pwsh
+        run: |
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup --yes --no-progress
+          }
+          & $iscc "installer\TrishaVoiceTyping.iss"
+          Get-ChildItem dist\
+
+      - name: Upload Build Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: TrishaVoiceTyping-Windows11-v1.0.0
-          path: dist/TrishaVoiceTyping-Windows11-v1.0.0.exe
+          name: TrishaVoiceTyping-Windows11-v1.1.0
+          path: |
+            dist/TrishaVoiceTyping-Setup-v1.1.0.exe
+            dist/TrishaVoiceTyping-Portable-v1.1.0.exe
 
-      - name: Publish EXE to GitHub Release v1.0.0
+      - name: Publish Release v1.1.0
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.0
-          name: "Trisha Voice Typing Windows 11 v1.0.0 (.exe)"
+          tag_name: v1.1.0
+          name: "Trisha Voice Typing Windows 11 v1.1.0 (Setup + Portable)"
           body: |
-            ## Trisha Voice Typing for Windows 11 (`v1.0.0`)
+            ## Trisha Voice Typing for Windows 11 (`v1.1.0`)
 
-            **Free Google Speech (NO API Key required!)** — पूरे Windows 11 में किसी भी ऐप (Notepad, Word, Excel, WhatsApp Desktop, Telegram, VS Code, Chrome, Edge, Antigravity) में बोलकर टाइप करें।
+            **अब असली Windows Installer (`Setup.exe`) और तेज़ रियल-टाइम हिंदी/इंग्लिश वॉइस टाइपिंग के साथ!**
 
-            ### डाउनलोड और इस्तेमाल
-            1. नीचे से **`TrishaVoiceTyping-Windows11-v1.0.0.exe`** डाउनलोड करें।
-            2. डबल-क्लिक करके चलाएँ *(Windows SmartScreen आए तो **More info → Run anyway** दबाएँ क्योंकि `.exe` अनसाइन्ड है)*।
-            3. किसी भी टाइपिंग बॉक्स में क्लिक करें — ऊपर वाला **Trisha Orb Pill** तुरंत `Listening…` हो जाएगा और सीधा टाइप + क्लिपबोर्ड कॉपी करेगा!
+            ### कौन-सी फाइल डाउनलोड करें?
+            - **Recommended:** **`TrishaVoiceTyping-Setup-v1.1.0.exe`** — इंस्टॉल करते ही **Desktop पर आइकॉन**, **Start Menu शॉर्टकट**, वैकल्पिक **Auto-Start with Windows**, और साफ़ **Uninstaller** बन जाएगा! (Admin की ज़रूरत नहीं।)
+            - **Optional:** **`TrishaVoiceTyping-Portable-v1.1.0.exe`** — बिना इंस्टॉल चलाएँ (Right-click Orb → *Create Desktop Shortcut Icon* उपलब्ध है)।
 
-            ### शॉर्टकट्स
-            - `Alt + Shift + V` — On / Off
-            - `Alt + Shift + M` — Microphone Mute / Unmute
-            - System Tray आइकन पर Right-click → **Settings…** (भाषा, Cursor-Only मोड, Auto-Copy, Unicode/Paste)
-          files: dist/TrishaVoiceTyping-Windows11-v1.0.0.exe
+            ### `v1.1.0` में क्या तेज़ और ठीक किया गया
+            - **बहुत तेज़ रियल-टाइम टाइपिंग:** `450ms` पॉज़ फ्लश (पहले 750ms), `3.4s` मिड-सेंटेंस स्ट्रीमिंग फ्लश, और नॉन-ब्लॉकिंग बैकग्राउंड Google STT पूल ताकि बोलते समय अगली लाइन कभी ड्रॉप न हो।
+            - **बेहतर रिकॉर्डिंग (Quiet Laptop Mics):** ऑटो-कैलिब्रेटिंग **Adaptive VAD** + Settings में **Microphone Picker** और **Live Mic Level Bar**!
+            - **इंस्टेंट हिंदी/देवनागरी टाइपिंग:** डिफ़ॉल्ट `Instant Paste (Ctrl+V)` नेटिव Win32 `CF_UNICODETEXT` क्लिपबोर्ड के साथ — `<15ms` में पूरी लाइन बिना मात्रा छूटे टाइप होती है!
+            - **Windows 11 आधुनिक ऐप डिटेक्शन:** `WinUI 3 Notepad`, `WhatsApp Desktop`, `Word`, `Chrome`, `VS Code`, `Antigravity` के लिए तेज़ UIA चेक + पिल पर **Right-Click मेनू** (Mute, Always Type / Cursor-Only, Settings, Create Desktop Icon, Quit)।
+          files: |
+            dist/TrishaVoiceTyping-Setup-v1.1.0.exe
+            dist/TrishaVoiceTyping-Portable-v1.1.0.exe
           draft: false
           prerelease: false

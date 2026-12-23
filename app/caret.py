@@ -1,11 +1,11 @@
 """Windows 11 typing-cursor (caret) detection with password-field safety block.
 
-Uses a fast two-tier strategy:
-  1. Win32 GetGUIThreadInfo() — instant check for real blinking caret (Notepad, Word, Win32 apps)
-     and checks ES_PASSWORD window style to strictly refuse password boxes.
-  2. Optional Windows UI Automation (via `uiautomation` package if available) — detects Edit /
-     Document / ComboBox controls inside modern apps (WhatsApp Desktop, Chrome, Edge, VS Code,
-     Antigravity, Electron apps) AND blocks IsPassword fields.
+Upgraded for Windows 11 modern apps (WinUI 3 Notepad, WebView2 WhatsApp Desktop,
+MS Word, Chrome, Edge, VS Code, Antigravity):
+  1. Win32 GetGUIThreadInfo() — instant caret detection & ES_PASSWORD safety check.
+  2. Windows UI Automation — checks ControlTypeName, IsPassword, ValuePattern.IsReadOnly,
+     AND TextPattern / TextEditPattern.
+  3. Clean 0.18s poll so the orb flips to Listening… instantly on click.
 """
 from __future__ import annotations
 
@@ -54,18 +54,6 @@ if IS_WINDOWS:
             ("rcCaret", RECT),
         ]
 
-    class CURSORINFO(ctypes.Structure):
-        _fields_ = [
-            ("cbSize", wintypes.DWORD),
-            ("flags", wintypes.DWORD),
-            ("hCursor", wintypes.HANDLE),
-            ("ptScreenPos", wintypes.POINT),
-        ]
-
-    IDC_IBEAM = 32513
-    _ibeam_handle = user32.LoadCursorW(None, IDC_IBEAM)
-    _win32_lock = threading.Lock()
-
 
 def _check_win32_caret() -> CaretState:
     if not IS_WINDOWS:
@@ -82,7 +70,6 @@ def _check_win32_caret() -> CaretState:
     if not ok:
         return CaretState(active=False)
 
-    # Check if focused control is a Win32 password box
     if info.hwndFocus:
         style = user32.GetWindowLongW(info.hwndFocus, GWL_STYLE)
         cls_buf = ctypes.create_unicode_buffer(64)
@@ -91,7 +78,6 @@ def _check_win32_caret() -> CaretState:
         if "edit" in cls_name and (style & ES_PASSWORD):
             return CaretState(active=False, is_password=True, source="win32-password")
 
-    # Classic blinking caret (Notepad, WordPad, Win32 Edit/RichEdit, etc.)
     if info.hwndCaret and (info.rcCaret.right > info.rcCaret.left or info.rcCaret.bottom > info.rcCaret.top):
         return CaretState(active=True, is_password=False, source="win32-caret")
     if info.flags & GUI_CARETBLINKING:
@@ -101,7 +87,6 @@ def _check_win32_caret() -> CaretState:
 
 
 def _check_uia_focus() -> CaretState | None:
-    """Detect editable focus in modern Chromium/Electron/Office apps via UI Automation."""
     if not IS_WINDOWS:
         return None
     try:
@@ -117,9 +102,9 @@ def _check_uia_focus() -> CaretState | None:
             pass
 
         ctype = (ctrl.ControlTypeName or "").lower()
-        # EditControl, DocumentControl (Word, Notion, Chrome editors), ComboBoxControl
-        if ctype in ("editcontrol", "documentcontrol", "comboboxcontrol"):
-            # Skip read-only controls when UIA explicitly says IsReadOnly == True
+        cname = (ctrl.ClassName or "").lower()
+        # Support Edit, Document (Word, WinUI 3 Notepad, Chrome, WhatsApp), ComboBox, RichEdit
+        if ctype in ("editcontrol", "documentcontrol", "comboboxcontrol") or "richedit" in cname or "textbox" in cname:
             try:
                 vp = ctrl.GetValuePattern()
                 if vp and getattr(vp, "IsReadOnly", False):
@@ -128,35 +113,30 @@ def _check_uia_focus() -> CaretState | None:
                 pass
             return CaretState(active=True, is_password=False, source=f"uia-{ctype}")
 
-        # Fallback: check if TextPattern reports a visible caret / editable selection
+        # TextEdit / TextPattern check (custom Electron / React editors)
         try:
-            tp = ctrl.GetTextPattern()
-            if tp and "text" in (ctrl.ClassName or "").lower():
-                return CaretState(active=True, is_password=False, source="uia-textpattern")
+            if ctrl.IsKeyboardFocusable:
+                tp = ctrl.GetTextEditPattern()
+                if tp:
+                    return CaretState(active=True, is_password=False, source="uia-textedit")
         except Exception:
             pass
+        try:
+            tp2 = ctrl.GetTextPattern()
+            if tp2 and ("text" in cname or "input" in cname or "editor" in cname or "contenteditable" in cname):
+                return CaretState(active=True, is_password=False, source="uia-text")
+        except Exception:
+            pass
+
         return CaretState(active=False, is_password=False, source=f"uia-{ctype}")
     except Exception:
         return None
 
 
-def _check_ibeam_cursor() -> bool:
-    if not IS_WINDOWS:
-        return False
-    try:
-        ci = CURSORINFO()
-        ci.cbSize = ctypes.sizeof(CURSORINFO)
-        if user32.GetCursorInfo(ctypes.byref(ci)) and ci.flags == 1:
-            return ci.hCursor == _ibeam_handle
-    except Exception:
-        pass
-    return False
-
-
 class CaretMonitor:
-    """Background daemon polling active typing cursor without burning CPU."""
+    """Fast background daemon polling active typing cursor."""
 
-    def __init__(self, poll_sec: float = 0.25):
+    def __init__(self, poll_sec: float = 0.18):
         self.poll_sec = poll_sec
         self._state = CaretState(active=False)
         self._stop = threading.Event()
@@ -180,7 +160,6 @@ class CaretMonitor:
             return self._state
 
     def _run(self) -> None:
-        # Initialize COM on this background thread for UI Automation
         com_inited = False
         if IS_WINDOWS:
             try:
@@ -193,9 +172,8 @@ class CaretMonitor:
             while not self._stop.is_set():
                 st = _check_win32_caret()
                 now = time.monotonic()
-                if not st.is_password and (not st.active):
-                    # Poll UI Automation every ~0.45s for Chrome/Edge/WhatsApp/VS Code/Word
-                    if now - self._last_uia >= 0.45:
+                if not st.is_password and not st.active:
+                    if now - self._last_uia >= 0.30:
                         self._last_uia = now
                         self._uia_cache = _check_uia_focus()
                     if self._uia_cache is not None:

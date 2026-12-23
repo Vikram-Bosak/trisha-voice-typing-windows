@@ -10,19 +10,23 @@ from typing import Any
 DEFAULTS: dict[str, Any] = {
     "enabled": True,
     "muted": False,
-    "language": "hi-IN",       # hi-IN | en-IN | en-US
-    "cursor_only": True,       # Only type when a typing cursor / input box is active
-    "auto_copy": True,         # Auto-copy spoken text to clipboard
-    "auto_space": True,        # Insert trailing space between phrases
-    "voice_punctuation": True, # "new line", "नई लाइन", "comma", "full stop", etc.
-    "show_text": True,         # Show "You: ..." caption under the pill
-    "orb_position": "top",     # top | corner | custom
+    "language": "hi-IN",        # hi-IN | en-IN | en-US
+    "cursor_only": True,        # Only type when a typing cursor / input box is active
+    "auto_copy": True,          # Auto-copy spoken text to clipboard
+    "auto_space": True,         # Insert trailing space between phrases
+    "voice_punctuation": True,  # "new line", "नई लाइन", "comma", "full stop", etc.
+    "show_text": True,          # Show "You: ..." caption under the pill
+    "orb_position": "top",      # top | corner | custom
     "orb_x": None,
     "orb_y": None,
-    "vad_threshold": 0.018,    # RMS threshold for speech detection (0..1)
-    "end_silence_ms": 750,     # Silence duration that ends a spoken phrase
-    "max_phrase_sec": 18,      # Max recording burst before flushing to recognizer
-    "typing_method": "unicode" # unicode (SendInput) | paste (clipboard fallback)
+    "mic_device": None,         # None = default mic, or integer sounddevice index
+    "auto_vad": True,           # Auto-calibrate noise floor for quiet laptop mics
+    "vad_threshold": 0.009,     # Base RMS threshold (0..1) when auto_vad is off
+    "end_silence_ms": 450,      # Fast 450ms silence flush (like Chrome!)
+    "flush_chunk_sec": 3.4,     # Flush long speech chunks mid-sentence for real-time speed
+    "max_phrase_sec": 12,       # Safety cap before flushing
+    "typing_method": "paste",   # paste (instant Unicode Ctrl+V) | unicode (SendInput)
+    "start_with_windows": False,
 }
 
 

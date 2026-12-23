@@ -1,33 +1,49 @@
-"""Free Google Speech Recognition engine (NO API KEY needed!).
+"""Fast Free Google Speech Recognition engine (NO API KEY needed!).
 
-Uses `sounddevice` + `numpy` (reliable prebuilt Windows wheels — no PyAudio C++ build errors!)
-to capture 16 kHz mono PCM, drive the live 28-bar equalizer RMS meter, run local energy-based
-VAD (Voice Activity Detection), and transcribe spoken phrases with `SpeechRecognition`'s free
-`recognize_google()` endpoint (works excellently for hi-IN, en-IN, en-US).
+v1.1.0 upgrades for Chrome-like speed & rock-solid laptop mic capture:
+  - Auto-calibrating adaptive noise-floor VAD (captures quiet AND loud voices cleanly!)
+  - Selectable microphone device (with list_input_devices())
+  - Fast 450ms silence flush + 3.4s mid-sentence chunk flush on brief breath dips
+  - Ordered background transcription pool (never blocks mic capture while Google responds!)
+  - Clean automatic recovery if mic unplugs / switches
 """
 from __future__ import annotations
 
 import collections
+from concurrent.futures import ThreadPoolExecutor
 import queue
 import threading
 import time
 from typing import Callable
 
 SAMPLE_RATE = 16000
-FRAME_MS = 60
-FRAME_SAMPLES = int(SAMPLE_RATE * FRAME_MS / 1000)  # 960 samples per 60ms chunk
-PRE_ROLL_FRAMES = 6  # ~360ms pre-roll so the first syllable is never clipped!
+FRAME_MS = 50
+FRAME_SAMPLES = int(SAMPLE_RATE * FRAME_MS / 1000)  # 800 samples per 50ms chunk
+PRE_ROLL_FRAMES = 8  # ~400ms pre-roll so first syllable is never clipped!
+
+
+def list_input_devices() -> list[tuple[int | None, str]]:
+    """Return available microphone input devices for the Settings dropdown."""
+    out: list[tuple[int | None, str]] = [(None, "System Default Microphone")]
+    try:
+        import sounddevice as sd  # type: ignore
+        for idx, dev in enumerate(sd.query_devices()):
+            if dev.get("max_input_channels", 0) > 0:
+                name = str(dev.get("name", f"Microphone {idx}"))
+                out.append((idx, f"{name}"))
+    except Exception:
+        pass
+    return out
 
 
 class FreeSpeechEngine:
-    """Always-on microphone listener with cursor-gated transcription & RMS equalizer feed."""
-
     def __init__(
         self,
         get_config: Callable[[], dict],
         is_allowed_to_type: Callable[[], bool],
         on_level: Callable[[float], None],
         on_speech_state: Callable[[bool], None],
+        on_transcribing: Callable[[bool], None],
         on_text: Callable[[str], None],
         on_error: Callable[[str], None],
     ):
@@ -35,26 +51,33 @@ class FreeSpeechEngine:
         self.is_allowed_to_type = is_allowed_to_type
         self.on_level = on_level
         self.on_speech_state = on_speech_state
+        self.on_transcribing = on_transcribing
         self.on_text = on_text
         self.on_error = on_error
 
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
-        self._rec_thread: threading.Thread | None = None
-        self._audio_q: queue.Queue[bytes] = queue.Queue(maxsize=40)
-        self._work_q: queue.Queue[tuple[bytes, str]] = queue.Queue(maxsize=12)
+        self._order_thread: threading.Thread | None = None
+        self._audio_q: queue.Queue[bytes] = queue.Queue(maxsize=80)
+        self._results_q: queue.Queue = queue.Queue(maxsize=16)
+        self._pool: ThreadPoolExecutor | None = None
+        self._current_device: int | None = None
 
     def start(self) -> None:
         if self._thread and self._thread.is_alive():
             return
         self._stop.clear()
+        self._pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="TrishaSTT")
         self._thread = threading.Thread(target=self._capture_loop, daemon=True, name="TrishaMicCapture")
-        self._rec_thread = threading.Thread(target=self._recognize_loop, daemon=True, name="TrishaGoogleSTT")
+        self._order_thread = threading.Thread(target=self._dispatch_loop, daemon=True, name="TrishaSTTOrder")
         self._thread.start()
-        self._rec_thread.start()
+        self._order_thread.start()
 
     def stop(self) -> None:
         self._stop.set()
+        if self._pool:
+            self._pool.shutdown(wait=False)
+            self._pool = None
 
     def _capture_loop(self) -> None:
         try:
@@ -82,24 +105,35 @@ class FreeSpeechEngine:
         speech_ms = 0
         silence_ms = 0
         last_level_ts = 0.0
+        noise_floor = 0.004  # Continuously tracks ambient room noise
 
         while not self._stop.is_set():
+            cfg = self.get_config()
+            want_device = cfg.get("mic_device", None)
+            self._current_device = want_device
             try:
                 with sd.InputStream(
+                    device=want_device,
                     samplerate=SAMPLE_RATE,
                     channels=1,
                     dtype="int16",
                     blocksize=FRAME_SAMPLES,
                     callback=audio_cb,
                 ):
-                    self.on_error("")  # Clear previous mic errors once opened
+                    self.on_error("")
                     while not self._stop.is_set():
                         try:
-                            pcm = self._audio_q.get(timeout=0.25)
+                            pcm = self._audio_q.get(timeout=0.2)
                         except queue.Empty:
+                            # Hot-switch microphone immediately if changed in Settings
+                            if self.get_config().get("mic_device", None) != self._current_device:
+                                break
                             continue
 
                         cfg = self.get_config()
+                        if cfg.get("mic_device", None) != self._current_device:
+                            break
+
                         if not cfg.get("enabled", True) or cfg.get("muted", False):
                             if speaking:
                                 speaking = False
@@ -110,30 +144,39 @@ class FreeSpeechEngine:
 
                         samples = np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768.0
                         rms = float(np.sqrt(np.mean(samples * samples))) if samples.size else 0.0
-                        norm_level = min(1.0, rms * 6.5)
+                        # Responsive equalizer boost for quiet laptop microphones
+                        gain_base = max(0.005, noise_floor * 2.2)
+                        norm_level = min(1.0, max(0.0, (rms - noise_floor * 0.8) / (gain_base * 6.5)))
 
                         now = time.monotonic()
-                        if now - last_level_ts >= 0.045:
+                        if now - last_level_ts >= 0.038:
                             last_level_ts = now
                             self.on_level(norm_level)
 
                         allowed = self.is_allowed_to_type()
                         if not allowed:
                             if speaking:
-                                # Flush whatever was said right before cursor left if meaningful
-                                if speech_ms >= 240 and phrase_buf:
-                                    self._enqueue(b"".join(phrase_buf), str(cfg.get("language", "hi-IN")))
+                                if speech_ms >= 180 and phrase_buf:
+                                    self._submit_phrase(b"".join(phrase_buf), str(cfg.get("language", "hi-IN")))
                                 speaking = False
                                 phrase_buf.clear()
                                 speech_ms = 0
                                 silence_ms = 0
                                 self.on_speech_state(False)
+                            # Slowly adapt ambient noise floor when idle
+                            noise_floor = noise_floor * 0.96 + min(rms, 0.015) * 0.04
                             pre_roll.append(pcm)
                             continue
 
-                        threshold = float(cfg.get("vad_threshold", 0.018))
-                        end_silence_ms = int(cfg.get("end_silence_ms", 750))
-                        max_phrase_ms = int(cfg.get("max_phrase_sec", 18)) * 1000
+                        auto_vad = bool(cfg.get("auto_vad", True))
+                        if auto_vad:
+                            threshold = max(0.0045, min(0.028, noise_floor * 2.6))
+                        else:
+                            threshold = float(cfg.get("vad_threshold", 0.009))
+
+                        end_silence_ms = max(280, int(cfg.get("end_silence_ms", 450)))
+                        flush_chunk_ms = int(float(cfg.get("flush_chunk_sec", 3.4)) * 1000)
+                        max_phrase_ms = int(cfg.get("max_phrase_sec", 12)) * 1000
                         is_voice = rms >= threshold
 
                         if is_voice:
@@ -150,58 +193,70 @@ class FreeSpeechEngine:
                             if speaking:
                                 phrase_buf.append(pcm)
                                 silence_ms += FRAME_MS
-                                if silence_ms >= end_silence_ms:
-                                    if speech_ms >= 220:
-                                        self._enqueue(b"".join(phrase_buf), str(cfg.get("language", "hi-IN")))
-                                    speaking = False
+                                dur_ms = len(phrase_buf) * FRAME_MS
+                                # Fast flush on normal pause (450ms) OR short breath dip (160ms) after 3.4s!
+                                quick_flush = dur_ms >= flush_chunk_ms and silence_ms >= 160
+                                if silence_ms >= end_silence_ms or quick_flush:
+                                    if speech_ms >= 180:
+                                        self._submit_phrase(b"".join(phrase_buf), str(cfg.get("language", "hi-IN")))
                                     phrase_buf.clear()
                                     speech_ms = 0
                                     silence_ms = 0
-                                    self.on_speech_state(False)
+                                    if not quick_flush:
+                                        speaking = False
+                                        self.on_speech_state(False)
                             else:
+                                noise_floor = noise_floor * 0.96 + min(rms, 0.015) * 0.04
                                 pre_roll.append(pcm)
 
                         if speaking and len(phrase_buf) * FRAME_MS >= max_phrase_ms:
-                            self._enqueue(b"".join(phrase_buf), str(cfg.get("language", "hi-IN")))
+                            self._submit_phrase(b"".join(phrase_buf), str(cfg.get("language", "hi-IN")))
                             phrase_buf.clear()
                             speech_ms = 0
                             silence_ms = 0
             except Exception as e:
                 self.on_error(f"Microphone error: {e}")
-                time.sleep(2.0)
+                time.sleep(1.5)
 
-    def _enqueue(self, pcm_bytes: bytes, lang: str) -> None:
+    def _submit_phrase(self, pcm_bytes: bytes, lang: str) -> None:
+        if not self._pool or not pcm_bytes:
+            return
+        self.on_transcribing(True)
+        fut = self._pool.submit(self._recognize_one, pcm_bytes, lang)
         try:
-            self._work_q.put_nowait((pcm_bytes, lang))
+            self._results_q.put_nowait(fut)
         except queue.Full:
             pass
 
-    def _recognize_loop(self) -> None:
+    def _recognize_one(self, pcm_bytes: bytes, lang: str) -> str:
         try:
             import speech_recognition as sr  # type: ignore
+            recognizer = sr.Recognizer()
+            recognizer.operation_timeout = 8
+            audio = sr.AudioData(pcm_bytes, SAMPLE_RATE, 2)
+            text = recognizer.recognize_google(audio, language=lang)
+            return (text or "").strip()
         except Exception as e:
-            self.on_error(f"SpeechRecognition missing: {e}")
-            return
+            name = type(e).__name__
+            if name == "UnknownValueError":
+                return ""
+            if name == "RequestError":
+                self.on_error(f"Network/Speech error: {e}")
+            return ""
 
-        recognizer = sr.Recognizer()
+    def _dispatch_loop(self) -> None:
+        """Emit recognized phrases strictly in spoken order without stalling mic capture!"""
         while not self._stop.is_set():
             try:
-                pcm_bytes, lang = self._work_q.get(timeout=0.3)
+                fut = self._results_q.get(timeout=0.25)
             except queue.Empty:
                 continue
-
-            if not pcm_bytes:
-                continue
-
             try:
-                audio = sr.AudioData(pcm_bytes, SAMPLE_RATE, 2)
-                text = recognizer.recognize_google(audio, language=lang)
-                if text and text.strip():
-                    self.on_text(text.strip())
-            except sr.UnknownValueError:
-                # Silence or unclear murmur — silently ignore
+                text = fut.result(timeout=10)
+                if text:
+                    self.on_text(text)
+            except Exception:
                 pass
-            except sr.RequestError as e:
-                self.on_error(f"Internet/Google Speech error: {e}")
-            except Exception as e:
-                self.on_error(f"Speech error: {e}")
+            finally:
+                if self._results_q.empty():
+                    self.on_transcribing(False)

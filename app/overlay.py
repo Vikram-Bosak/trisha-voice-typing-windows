@@ -43,6 +43,7 @@ GLOW_HEX = {
 class TrishaPill(QWidget):
     toggle_mute_clicked = Signal()
     copy_clicked = Signal()
+    context_menu_requested = Signal(object)
     position_saved = Signal(int, int)
 
     H = 60
@@ -298,6 +299,9 @@ class TrishaPill(QWidget):
             )
 
     def mousePressEvent(self, ev):
+        if ev.button() == Qt.RightButton:
+            self.context_menu_requested.emit(ev.globalPosition().toPoint())
+            return
         if ev.button() != Qt.LeftButton:
             return
         pos = ev.position()
