@@ -23,7 +23,7 @@ DEFAULTS: dict[str, Any] = {
     "auto_vad": True,           # Auto-calibrate noise floor for quiet laptop mics
     "vad_threshold": 0.009,     # Base RMS threshold (0..1) when auto_vad is off
     "end_silence_ms": 320,      # Fast 320ms silence flush for real-time feel
-    "flush_chunk_sec": 1.8,     # Flush speech chunks quickly for real-time typing
+    "flush_chunk_sec": 1.2,     # Flush speech chunks quickly for real-time typing
     "max_phrase_sec": 10,       # Safety cap before flushing
     "typing_method": "paste",   # paste (instant Unicode Ctrl+V) | unicode (SendInput)
     "start_with_windows": False,
@@ -68,7 +68,7 @@ def load_config() -> dict[str, Any]:
     try:
         if int(cfg.get("end_silence_ms", 320)) >= 450:
             cfg["end_silence_ms"] = DEFAULTS["end_silence_ms"]
-        if float(cfg.get("flush_chunk_sec", 1.8)) >= 3.0:
+        if float(cfg.get("flush_chunk_sec", 1.2)) >= 2.0:
             cfg["flush_chunk_sec"] = DEFAULTS["flush_chunk_sec"]
         if int(cfg.get("max_phrase_sec", 10)) >= 12:
             cfg["max_phrase_sec"] = DEFAULTS["max_phrase_sec"]

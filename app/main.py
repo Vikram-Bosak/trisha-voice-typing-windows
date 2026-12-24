@@ -284,21 +284,23 @@ def main() -> int:
     def refresh_ui() -> None:
         c = get_cfg()
         st = caret.state()
-        # Minimal UI: show only "टाइपिंग" + animation (no transcript/copy clutter)
-        # Keep animation visible in all states (user requested only typing label + animation).
+        # Minimal UI: only "टाइपिंग" + animation.
+        # Red animation when cursor is active / listening / speaking (like before).
         if not c.get("enabled", True):
             pill.set_state("idle", "टाइपिंग", "", False)
         elif c.get("muted", False):
-            pill.set_state("idle", "टाइपिंग", "", False)
+            pill.set_state("muted", "टाइपिंग", "", False)
         elif last_error[0]:
-            pill.set_state("idle", "टाइपिंग", "", False)
+            pill.set_state("warning", "टाइपिंग", "", False)
         elif st.is_password:
             pill.set_state("idle", "टाइपिंग", "", False)
         elif transcribing[0] or speaking[0]:
-            pill.set_state("typing", "टाइपिंग", "", False)
+            # Use listening(red) style so animation stays red while capturing/typing.
+            pill.set_state("listening", "टाइपिंग", "", False)
         elif not c.get("cursor_only", True) or st.active:
             pill.set_state("listening", "टाइपिंग", "", False)
         else:
+            # Cursor not active yet: keep gentle animation, turns red when cursor is active.
             pill.set_state("idle", "टाइपिंग", "", False)
 
     bridge.level.connect(pill.set_level)
