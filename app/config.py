@@ -22,8 +22,8 @@ DEFAULTS: dict[str, Any] = {
     "mic_device": None,         # None = default mic, or integer sounddevice index
     "auto_vad": True,           # Auto-calibrate noise floor for quiet laptop mics
     "vad_threshold": 0.009,     # Base RMS threshold (0..1) when auto_vad is off
-    "end_silence_ms": 320,      # Fast 320ms silence flush for real-time feel
-    "flush_chunk_sec": 1.2,     # Flush speech chunks quickly for real-time typing
+    "end_silence_ms": 350,      # Fast pause flush for real-time feel
+    "flush_chunk_sec": 2.0,     # Flush speech chunks quickly for real-time typing
     "max_phrase_sec": 10,       # Safety cap before flushing
     "typing_method": "paste",   # paste (instant Unicode Ctrl+V) | unicode (SendInput)
     "start_with_windows": False,

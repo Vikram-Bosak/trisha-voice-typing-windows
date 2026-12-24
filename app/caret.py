@@ -68,7 +68,8 @@ def _check_win32_caret() -> CaretState:
     info.cbSize = ctypes.sizeof(GUITHREADINFO)
     ok = user32.GetGUIThreadInfo(tid, ctypes.byref(info))
     if not ok:
-        return CaretState(active=False)
+        # Can't inspect Win32 caret; let UIA decide, else allow (better than blocking typing).
+        return CaretState(active=False, is_password=False, source="win32-unknown")
 
     if info.hwndFocus:
         style = user32.GetWindowLongW(info.hwndFocus, GWL_STYLE)
@@ -83,6 +84,8 @@ def _check_win32_caret() -> CaretState:
     if info.flags & GUI_CARETBLINKING:
         return CaretState(active=True, is_password=False, source="win32-blink")
 
+    # No Win32 caret signal. Return inactive so monitor can consult UIA; monitor will
+    # apply a safe fallback if UIA is unavailable.
     return CaretState(active=False, is_password=False, source="win32-none")
 
 
@@ -178,6 +181,11 @@ class CaretMonitor:
                         self._uia_cache = _check_uia_focus()
                     if self._uia_cache is not None:
                         st = self._uia_cache
+                    else:
+                        # If caret/UIA can't be detected (some modern apps), do not block typing.
+                        # Keep a safe fallback active when a foreground window exists.
+                        if user32.GetForegroundWindow():
+                            st = CaretState(active=True, is_password=False, source="fallback-foreground")
                 with self._lock:
                     self._state = st
                 time.sleep(self.poll_sec)

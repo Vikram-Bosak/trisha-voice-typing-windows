@@ -190,34 +190,29 @@ class FreeSpeechEngine:
                             speech_ms += FRAME_MS
                             silence_ms = 0
 
-                            # Real-time: if user keeps speaking continuously, flush chunks periodically.
+                            # Real-time: flush long continuous speech periodically.
                             dur_ms = len(phrase_buf) * FRAME_MS
-                            if dur_ms >= flush_chunk_ms and speech_ms >= 450:
+                            if dur_ms >= flush_chunk_ms and speech_ms >= 350:
                                 self._submit_phrase(b"".join(phrase_buf), str(cfg.get("language", "hi-IN")))
-                                # keep a tiny tail to avoid cutting the next word too hard
-                                tail_keep = PRE_ROLL_FRAMES
-                                phrase_buf = phrase_buf[-tail_keep:] if tail_keep > 0 else []
-                                # mark as flushed but keep speaking; allow tail to grow into next chunk
-                                speech_ms = 120
+                                # Keep small tail so next word isn't clipped; continue speaking.
+                                tail_keep = min(PRE_ROLL_FRAMES, len(phrase_buf))
+                                phrase_buf = list(phrase_buf[-tail_keep:]) if tail_keep > 0 else []
+                                speech_ms = 0
                                 silence_ms = 0
-                                # remain in speaking state
                         else:
                             if speaking:
                                 phrase_buf.append(pcm)
                                 silence_ms += FRAME_MS
                                 dur_ms = len(phrase_buf) * FRAME_MS
-                                # Fast flush on normal pause OR short breath dip after chunk window (real-time feel)
-                                quick_flush = dur_ms >= max(900, int(flush_chunk_ms * 0.55)) and silence_ms >= 100
-                                if silence_ms >= end_silence_ms or quick_flush:
+                                # End of utterance / pause -> flush quickly.
+                                if silence_ms >= end_silence_ms:
                                     if speech_ms >= 120 or dur_ms >= 450:
                                         self._submit_phrase(b"".join(phrase_buf), str(cfg.get("language", "hi-IN")))
                                     phrase_buf.clear()
                                     speech_ms = 0
                                     silence_ms = 0
-                                    if not quick_flush:
-                                        speaking = False
-                                        self.on_speech_state(False)
-                                    # on quick_flush keep speaking=True so continuous speech feels real-time
+                                    speaking = False
+                                    self.on_speech_state(False)
                             else:
                                 noise_floor = noise_floor * 0.96 + min(rms, 0.015) * 0.04
                                 pre_roll.append(pcm)
