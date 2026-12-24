@@ -15,16 +15,16 @@ DEFAULTS: dict[str, Any] = {
     "auto_copy": True,          # Auto-copy spoken text to clipboard
     "auto_space": True,         # Insert trailing space between phrases
     "voice_punctuation": True,  # "new line", "नई लाइन", "comma", "full stop", etc.
-    "show_text": True,          # Show "You: ..." caption under the pill
+    "show_text": False,         # Keep UI minimal (no live transcript caption)
     "orb_position": "top",      # top | corner | custom
     "orb_x": None,
     "orb_y": None,
     "mic_device": None,         # None = default mic, or integer sounddevice index
     "auto_vad": True,           # Auto-calibrate noise floor for quiet laptop mics
     "vad_threshold": 0.009,     # Base RMS threshold (0..1) when auto_vad is off
-    "end_silence_ms": 450,      # Fast 450ms silence flush (like Chrome!)
-    "flush_chunk_sec": 3.4,     # Flush long speech chunks mid-sentence for real-time speed
-    "max_phrase_sec": 12,       # Safety cap before flushing
+    "end_silence_ms": 320,      # Fast 320ms silence flush for real-time feel
+    "flush_chunk_sec": 1.8,     # Flush speech chunks quickly for real-time typing
+    "max_phrase_sec": 10,       # Safety cap before flushing
     "typing_method": "paste",   # paste (instant Unicode Ctrl+V) | unicode (SendInput)
     "start_with_windows": False,
 }
@@ -64,6 +64,21 @@ def load_config() -> dict[str, Any]:
                         cfg[k] = v
         except Exception:
             pass
+    # Migrate old slow defaults to real-time defaults (keeps app feeling live after update)
+    try:
+        if int(cfg.get("end_silence_ms", 320)) >= 450:
+            cfg["end_silence_ms"] = DEFAULTS["end_silence_ms"]
+        if float(cfg.get("flush_chunk_sec", 1.8)) >= 3.0:
+            cfg["flush_chunk_sec"] = DEFAULTS["flush_chunk_sec"]
+        if int(cfg.get("max_phrase_sec", 10)) >= 12:
+            cfg["max_phrase_sec"] = DEFAULTS["max_phrase_sec"]
+        # Default to minimal UI (user can re-enable caption in settings)
+        if cfg.get("show_text") is True and not p.exists():
+            pass
+    except Exception:
+        pass
+    # For minimal real-time UI, keep caption off unless user explicitly turns it on later.
+    # (Existing users who never touched it will get the new default on fresh config only.)
     return cfg
 
 

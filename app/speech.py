@@ -174,9 +174,9 @@ class FreeSpeechEngine:
                         else:
                             threshold = float(cfg.get("vad_threshold", 0.009))
 
-                        end_silence_ms = max(280, int(cfg.get("end_silence_ms", 450)))
-                        flush_chunk_ms = int(float(cfg.get("flush_chunk_sec", 3.4)) * 1000)
-                        max_phrase_ms = int(cfg.get("max_phrase_sec", 12)) * 1000
+                        end_silence_ms = max(220, int(cfg.get("end_silence_ms", 320)))
+                        flush_chunk_ms = int(float(cfg.get("flush_chunk_sec", 1.8)) * 1000)
+                        max_phrase_ms = int(cfg.get("max_phrase_sec", 10)) * 1000
                         is_voice = rms >= threshold
 
                         if is_voice:
@@ -189,15 +189,26 @@ class FreeSpeechEngine:
                             phrase_buf.append(pcm)
                             speech_ms += FRAME_MS
                             silence_ms = 0
+
+                            # Real-time: if user keeps speaking continuously, flush chunks periodically.
+                            dur_ms = len(phrase_buf) * FRAME_MS
+                            if dur_ms >= flush_chunk_ms and speech_ms >= 500:
+                                self._submit_phrase(b"".join(phrase_buf), str(cfg.get("language", "hi-IN")))
+                                # keep a tiny tail to avoid cutting the next word too hard
+                                tail_keep = PRE_ROLL_FRAMES
+                                phrase_buf = phrase_buf[-tail_keep:] if tail_keep > 0 else []
+                                speech_ms = 0
+                                silence_ms = 0
+                                # remain in speaking state
                         else:
                             if speaking:
                                 phrase_buf.append(pcm)
                                 silence_ms += FRAME_MS
                                 dur_ms = len(phrase_buf) * FRAME_MS
-                                # Fast flush on normal pause (450ms) OR short breath dip (160ms) after 3.4s!
-                                quick_flush = dur_ms >= flush_chunk_ms and silence_ms >= 160
+                                # Fast flush on normal pause OR short breath dip after chunk window (real-time feel)
+                                quick_flush = dur_ms >= max(900, int(flush_chunk_ms * 0.55)) and silence_ms >= 100
                                 if silence_ms >= end_silence_ms or quick_flush:
-                                    if speech_ms >= 180:
+                                    if speech_ms >= 120 or dur_ms >= 500:
                                         self._submit_phrase(b"".join(phrase_buf), str(cfg.get("language", "hi-IN")))
                                     phrase_buf.clear()
                                     speech_ms = 0
@@ -211,7 +222,7 @@ class FreeSpeechEngine:
 
                         if speaking and len(phrase_buf) * FRAME_MS >= max_phrase_ms:
                             self._submit_phrase(b"".join(phrase_buf), str(cfg.get("language", "hi-IN")))
-                            phrase_buf.clear()
+                            phrase_buf = list(pre_roll)
                             speech_ms = 0
                             silence_ms = 0
             except Exception as e:
@@ -248,11 +259,13 @@ class FreeSpeechEngine:
         """Emit recognized phrases strictly in spoken order without stalling mic capture!"""
         while not self._stop.is_set():
             try:
-                fut = self._results_q.get(timeout=0.25)
+                fut = self._results_q.get(timeout=0.15)
             except queue.Empty:
+                if self._results_q.empty():
+                    self.on_transcribing(False)
                 continue
             try:
-                text = fut.result(timeout=10)
+                text = fut.result(timeout=8)
                 if text:
                     self.on_text(text)
             except Exception:

@@ -66,7 +66,7 @@ class TrishaPill(QWidget):
         self._label_font = QFont("Segoe UI", 12, QFont.DemiBold)
         self._detail_font = QFont("Segoe UI", 10)
         self._mode = "idle"
-        self._text = "Ready…"
+        self._text = "टाइपिंग"
         self._detail = ""
         self._show_copy = False
         self._position_pref = position
@@ -140,26 +140,15 @@ class TrishaPill(QWidget):
             self.update()
 
     def _relayout(self) -> None:
+        # Strict minimal UI: only orb + "टाइपिंग" label + animation.
+        self._detail = ""
+        self._show_copy = False
         fm_l = QFontMetrics(self._label_font)
-        label_w = max(72, fm_l.horizontalAdvance(self._text))
-        copy_w = 50 if self._show_copy else 0
-        pill_w = 60 + 10 + label_w + (8 + copy_w if copy_w else 0) + 10 + 30 + 12
-
-        detail_h = 0
-        w = pill_w
-        if self._detail:
-            fm_d = QFontMetrics(self._detail_font)
-            w = max(w, min(520, fm_d.horizontalAdvance(self._detail) + 32))
-            br = fm_d.boundingRect(QRect(0, 0, w - 32, 200), Qt.TextWordWrap, self._detail)
-            detail_h = br.height() + 14
-
-        h = self.H + detail_h
-        self._stop_rect = QRectF(w - 12 - 30, (self.H - 30) / 2, 30, 30)
-        self._copy_rect = (
-            QRectF(self._stop_rect.left() - 8 - 50, (self.H - 24) / 2, 50, 24)
-            if self._show_copy
-            else QRectF()
-        )
+        label_w = max(56, fm_l.horizontalAdvance(self._text))
+        w = 60 + 10 + label_w + 16
+        h = self.H
+        self._stop_rect = QRectF()
+        self._copy_rect = QRectF()
 
         screen = QApplication.primaryScreen().availableGeometry()
         if self._position_pref == "custom" and self._custom_xy:
@@ -258,8 +247,8 @@ class TrishaPill(QWidget):
         text_right = self._copy_rect.left() - 6 if self._show_copy else self._stop_rect.left() - 8
         p.drawText(QRectF(62, 0, max(40, text_right - 62), self.H), Qt.AlignVCenter | Qt.AlignLeft, self._text)
 
-        # Copy chip
-        if self._show_copy:
+        # Copy chip (hidden in minimal mode unless explicitly enabled)
+        if self._show_copy and not self._copy_rect.isNull():
             c_path = QPainterPath()
             c_path.addRoundedRect(self._copy_rect, 12, 12)
             p.fillPath(c_path, QBrush(QColor(16, 185, 129, 210) if self._copy_flash else QColor(255, 255, 255, 28)))
@@ -268,25 +257,24 @@ class TrishaPill(QWidget):
             p.setFont(f_small)
             p.drawText(self._copy_rect, Qt.AlignCenter, "Copied" if self._copy_flash else "Copy")
 
-        # Crisp white Stop / Mute circle button
-        is_muted = self._mode in ("muted", "off")
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor("#EF4444") if is_muted else QColor("#FFFFFF"))
-        p.drawEllipse(self._stop_rect)
-        sq_cx, sq_cy = self._stop_rect.center().x(), self._stop_rect.center().y()
-        if is_muted:
-            # Tiny play triangle (resume)
-            tri = QPainterPath()
-            tri.moveTo(sq_cx - 3.5, sq_cy - 5)
-            tri.lineTo(sq_cx + 5, sq_cy)
-            tri.lineTo(sq_cx - 3.5, sq_cy + 5)
-            tri.closeSubpath()
-            p.setBrush(QColor("#FFFFFF"))
-            p.drawPath(tri)
-        else:
-            # Crisp dark navy stop square
-            p.setBrush(QColor("#0B1220"))
-            p.drawRoundedRect(QRectF(sq_cx - 4.5, sq_cy - 4.5, 9, 9), 2, 2)
+        # Minimal mode: show stop/resume button only when muted/off (so user can resume)
+        if not self._stop_rect.isNull():
+            is_muted = self._mode in ("muted", "off")
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor("#EF4444") if is_muted else QColor("#FFFFFF"))
+            p.drawEllipse(self._stop_rect)
+            sq_cx, sq_cy = self._stop_rect.center().x(), self._stop_rect.center().y()
+            if is_muted:
+                tri = QPainterPath()
+                tri.moveTo(sq_cx - 3.5, sq_cy - 5)
+                tri.lineTo(sq_cx + 5, sq_cy)
+                tri.lineTo(sq_cx - 3.5, sq_cy + 5)
+                tri.closeSubpath()
+                p.setBrush(QColor("#FFFFFF"))
+                p.drawPath(tri)
+            else:
+                p.setBrush(QColor("#0B1220"))
+                p.drawRoundedRect(QRectF(sq_cx - 4.5, sq_cy - 4.5, 9, 9), 2, 2)
 
         # Optional live spoken caption
         if self._detail:

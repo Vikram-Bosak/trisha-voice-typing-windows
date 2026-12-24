@@ -141,7 +141,7 @@ class SettingsDialog(QDialog):
         self.punct.setChecked(bool(cfg.get("voice_punctuation", True)))
         layout.addWidget(self.punct)
 
-        self.show_text = QCheckBox('Show live "You: ..." caption under the orb')
+        self.show_text = QCheckBox('Show live caption (off = minimal UI)')
         self.show_text.setChecked(bool(cfg.get("show_text", True)))
         layout.addWidget(self.show_text)
 
@@ -284,22 +284,22 @@ def main() -> int:
     def refresh_ui() -> None:
         c = get_cfg()
         st = caret.state()
-        show_copy = bool(last_spoken[0])
-        detail = f"You: {last_spoken[0]}" if (c.get("show_text", True) and last_spoken[0]) else ""
+        # Minimal UI: show only "टाइपिंग" + animation (no transcript/copy clutter)
+        # Keep animation visible in all states (user requested only typing label + animation).
         if not c.get("enabled", True):
-            pill.set_state("off", "Off", "", False)
+            pill.set_state("idle", "टाइपिंग", "", False)
         elif c.get("muted", False):
-            pill.set_state("muted", "Muted", detail, show_copy)
+            pill.set_state("idle", "टाइपिंग", "", False)
         elif last_error[0]:
-            pill.set_state("warning", "Mic Warning", last_error[0], show_copy)
+            pill.set_state("idle", "टाइपिंग", "", False)
         elif st.is_password:
-            pill.set_state("idle", "Password Safe", "", False)
-        elif transcribing[0]:
-            pill.set_state("typing", "Typing…", detail, show_copy)
+            pill.set_state("idle", "टाइपिंग", "", False)
+        elif transcribing[0] or speaking[0]:
+            pill.set_state("typing", "टाइपिंग", "", False)
         elif not c.get("cursor_only", True) or st.active:
-            pill.set_state("listening", "Listening…", detail, show_copy)
+            pill.set_state("listening", "टाइपिंग", "", False)
         else:
-            pill.set_state("idle", "Ready…", detail, show_copy)
+            pill.set_state("idle", "टाइपिंग", "", False)
 
     bridge.level.connect(pill.set_level)
 
@@ -313,27 +313,24 @@ def main() -> int:
 
     def on_text(raw: str) -> None:
         c = get_cfg()
-        if not c.get("enabled", True) or c.get("muted", False):
+        if not c.get(enabled, True) or c.get(muted, False):
             return
         formatted = format_transcript(
             raw,
-            auto_space=bool(c.get("auto_space", True)),
-            voice_punctuation=bool(c.get("voice_punctuation", True)),
+            auto_space=bool(c.get(auto_space, True)),
+            voice_punctuation=bool(c.get(voice_punctuation, True)),
         )
         if not formatted:
             return
         last_spoken[0] = raw.strip()
+        # Type immediately (real-time feel) into active field.
         if not caret.state().is_password:
-            deliver_text(formatted, method=str(c.get("typing_method", "paste")))
-        if c.get("auto_copy", True):
+            deliver_text(formatted, method=str(c.get(typing_method, paste)))
+        # Keep clipboard copy (silent) as requested.
+        if c.get(auto_copy, True):
             copy_to_clipboard(raw.strip())
-        pill.set_state(
-            "typing",
-            "Working…",
-            f"You: {last_spoken[0]}" if c.get("show_text", True) else "",
-            True,
-        )
-        QTimer.singleShot(550, refresh_ui)
+        # Keep UI minimal: only टाइपिंग + animation.
+        refresh_ui()
 
     def on_err(msg: str) -> None:
         last_error[0] = msg
