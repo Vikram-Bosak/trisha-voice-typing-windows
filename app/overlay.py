@@ -207,25 +207,25 @@ class TrishaPill(QWidget):
         p.setPen(Qt.NoPen)
         p.drawEllipse(QPointF(cx, cy), rad * 1.48 * pulse, rad * 1.48 * pulse)
 
-        # 28 crisp white radial equalizer ticks
-        if self._mode not in ("muted", "off"):
-            bars = 28
-            p.setPen(QPen(QColor(255, 255, 255, 232), 2.0, Qt.SolidLine, Qt.RoundCap))
-            for i in range(bars):
-                ang = (2 * math.pi * i) / bars
-                wobble = 0.5 + 0.5 * math.sin(i * 1.9 + self._phase * 3.8)
-                amp = (
-                    max(0.28 * wobble, self._level)
-                    if self._mode in ("listening", "typing")
-                    else 0.16 * wobble
-                )
-                ln = 2.4 + 6.0 * amp
-                r0 = rad * pulse + 3.0
-                x1 = cx + r0 * math.cos(ang)
-                y1 = cy + r0 * math.sin(ang)
-                x2 = cx + (r0 + ln) * math.cos(ang)
-                y2 = cy + (r0 + ln) * math.sin(ang)
-                p.drawLine(QPointF(x1, y1), QPointF(x2, y2))
+        # 28 crisp white radial equalizer ticks (always animate; minimal UI)
+        bars = 28
+        p.setPen(QPen(QColor(255, 255, 255, 232), 2.0, Qt.SolidLine, Qt.RoundCap))
+        for i in range(bars):
+            ang = (2 * math.pi * i) / bars
+            wobble = 0.5 + 0.5 * math.sin(i * 1.9 + self._phase * 3.8)
+            if self._mode in ("listening", "typing"):
+                amp = max(0.28 * wobble, self._level)
+            elif self._mode in ("muted", "off"):
+                amp = 0.10 * wobble
+            else:
+                amp = 0.16 * wobble
+            ln = 2.4 + 6.0 * amp
+            r0 = rad * pulse + 3.0
+            x1 = cx + r0 * math.cos(ang)
+            y1 = cy + r0 * math.sin(ang)
+            x2 = cx + (r0 + ln) * math.cos(ang)
+            y2 = cy + (r0 + ln) * math.sin(ang)
+            p.drawLine(QPointF(x1, y1), QPointF(x2, y2))
 
         # Circular clipped Trisha orb
         sz = rad * 2.0 * pulse
@@ -293,10 +293,10 @@ class TrishaPill(QWidget):
         if ev.button() != Qt.LeftButton:
             return
         pos = ev.position()
-        if self._stop_rect.contains(pos):
+        if not self._stop_rect.isNull() and self._stop_rect.contains(pos):
             self.toggle_mute_clicked.emit()
             return
-        if self._show_copy and self._copy_rect.contains(pos):
+        if not self._copy_rect.isNull() and self._show_copy and self._copy_rect.contains(pos):
             self.copy_clicked.emit()
             return
         self._drag_offset = ev.globalPosition() - self.frameGeometry().topLeft()
